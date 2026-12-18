@@ -117,7 +117,15 @@ const TIPS={
 "日本環球影城":["去|超級任天堂世界（先確認入場方式）","去|哈利波特園區冬季光雕「霍格華茲魔法之夜」","做|看聖誕夜間秀 Light Up The Night","吃|聖誕小小兵包子（蟹肉奶油）","吃|無敵星爆米花奶茶"],
 "全天自由活動":["去|心齋橋筋、道頓堀","吃|章魚燒、大阪燒、串炸"]};
 let info={},ready=false;
-const mine=()=>db.collection(base+"/lists/photos");
+const phone=(()=>{let p;const open=()=>p||(p=new Promise((ok,no)=>{const r=indexedDB.open("merryosaka",1);r.onupgradeneeded=()=>r.result.createObjectStore("docs");r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}));
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+const tx=async(m,f)=>{const d=await open();return new Promise((ok,no)=>{const t=d.transaction("docs",m),q=f(t.objectStore("docs"));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)})};
+const subs=new Set(),ping=()=>subs.forEach(f=>f());
+const coll=(name,keep)=>({doc:id=>({set:v=>tx("readwrite",s=>s.put({...v,_id:id},name+"/"+id)).then(ping),delete:()=>tx("readwrite",s=>s.delete(name+"/"+id)).then(ping)}),
+where:(k,_,v)=>coll(name,x=>x[k]===v),
+onSnapshot(cb,err){const run=async()=>{try{const all=await tx("readonly",s=>s.getAll(IDBKeyRange.bound(name+"/",name+"/\uffff")));cb({docs:all.filter(x=>!keep||keep(x)).map(x=>({id:x._id,data:()=>x}))})}catch(e){err&&err(e)}};subs.add(run);run()}});
+return{collection:n=>coll(n)}})();
+const mine=()=>db?db.collection(base+"/lists/photos"):phone.collection("photos");
 function fill(body,key,place){if(!ready){body.textContent="載入中，請收合後再打開。";return}
 const me=()=>info[key]||{note:"",add:[],hide:[]},msg=el("p",null,"mute");
 const keep=async patch=>{const v={...me(),...patch};try{if(db)await db.doc(base+"/lists/stops/"+key).set(v);else if(!local("info",{...info,[key]:v}))throw 0;info[key]=v;msg.textContent="已儲存";return true}catch(e){msg.textContent="沒有存成功，請檢查網路或權限。";return false}};
@@ -126,7 +134,7 @@ const add=el("div",null,"add"),kind=el("select"),text=el("input"),ab=el("button"
 ab.onclick=async()=>{const x=text.value.trim();if(!x)return;const t=kind.value+"|"+x;if(await keep({add:[...me().add,t],hide:me().hide.filter(h=>h!==t)})){text.value="";drawTips()}};add.append(kind,text,ab);drawTips();
 const pics=el("div",null,"pics"),file=el("input");file.type="file";file.multiple=true;file.accept="image/*";file.setAttribute("aria-label","上傳照片");
 let count=0;
-if(db)mine().where("k","==",key).onSnapshot(q=>{count=q.docs.length;pics.replaceChildren(...q.docs.map(x=>{const f=el("div"),im=el("img"),b=el("button","✕"),src=x.data().src;b.setAttribute("aria-label","刪除照片");if(String(src).startsWith("data:image/"))im.src=src;im.alt=place+"的照片";b.onclick=()=>{if(b.textContent==="✕"){b.textContent="確定刪除";return}mine().doc(x.id).delete().catch(()=>msg.textContent="刪除失敗")};f.append(im,b);return f}))},()=>msg.textContent="照片讀取失敗");else{file.disabled=true;pics.append(el("p","登入後才能存照片。","mute"))}
+mine().where("k","==",key).onSnapshot(q=>{count=q.docs.length;pics.replaceChildren(...q.docs.map(x=>{const f=el("div"),im=el("img"),b=el("button","✕"),src=x.data().src;b.setAttribute("aria-label","刪除照片");if(String(src).startsWith("data:image/"))im.src=src;im.alt=place+"的照片";b.onclick=()=>{if(b.textContent==="✕"){b.textContent="確定刪除";return}mine().doc(x.id).delete().catch(()=>msg.textContent="刪除失敗")};f.append(im,b);return f}))},()=>msg.textContent="照片讀取失敗");
 file.onchange=async()=>{const all=[...file.files],room=6-count,fs=all.slice(0,Math.min(3,Math.max(room,0)));if(!fs.length){msg.textContent="每個景點最多 6 張。";file.value="";return}msg.textContent="上傳中…";let ok=0;
 try{for(const f of fs){await mine().doc("p"+Date.now()+"_"+ok).set({k:key,src:await shrink(f)});ok++}msg.textContent=all.length>fs.length?"已存 "+ok+" 張，一次最多 3 張，其餘請再加。":"照片已儲存"}catch(e){msg.textContent="已存 "+ok+" 張，其餘沒有存成功。原圖請留在手機裡。"}file.value=""};
 const note=el("textarea"),save=el("button","儲存心得","primary");note.value=me().note;note.maxLength=3000;note.setAttribute("aria-label","心得筆記");save.onclick=()=>keep({note:note.value});note.onchange=save.onclick;
@@ -172,9 +180,9 @@ if(db)db.collection("meet").onSnapshot(q=>{meets=Object.fromEntries(q.docs.map(x
 {let pic="",stars=0;const msg=t=>$("fmsg").textContent=t,paintStars=()=>[...$("stars").children].forEach((b,j)=>b.textContent=j<stars?"★":"☆");
 [1,2,3,4,5].forEach(n=>{const b=el("button","☆");b.setAttribute("aria-label",n+" 顆星");b.onclick=()=>{stars=n;paintStars()};$("stars").append(b)});
 $("fphoto").onchange=async()=>{const f=$("fphoto").files[0];if(!f)return;try{pic=await shrink(f);$("prev").src=pic;$("prev").hidden=false;msg("")}catch(e){msg("這張照片讀不出來，換一張試試。")}};
-if(db){const col=db.collection(base+"/lists/food");msg("只有你看得到。");$("fsave").disabled=false;
+{const col=db?db.collection(base+"/lists/food"):phone.collection("food");msg(db?"只有你看得到。":"照片存在這支手機裡，只有你看得到。");$("fsave").disabled=false;
 $("fsave").onclick=async()=>{if(!pic||!stars){msg("請先選照片並點星星。");return}$("fsave").disabled=true;msg("上傳中…");try{await col.doc("f"+Date.now()).set({src:pic,stars,text:$("ftext").value.trim(),t:Date.now()});pic="";stars=0;paintStars();$("prev").hidden=true;$("ftext").value=$("fphoto").value="";msg("貼上了。")}catch(e){msg("沒有存成功，原圖請留在手機裡。")}$("fsave").disabled=false};
-col.onSnapshot(q=>{$("feed").replaceChildren(...[...q.docs].sort((a,b)=>b.data().t-a.data().t).map(x=>{const d=x.data(),p=el("div",null,"post"),im=el("img"),c=el("div"),del=el("button","刪除","mute"),n=Math.min(5,Math.max(0,d.stars|0));if(String(d.src).startsWith("data:image/"))im.src=d.src;im.alt=d.text||"美食照片";del.onclick=()=>{if(del.textContent==="刪除"){del.textContent="確定刪除";return}col.doc(x.id).delete().catch(()=>msg("刪除失敗"))};c.append(el("div","★".repeat(n)+"☆".repeat(5-n),"gold"),el("div",d.text||""),el("div",new Date(d.t).toLocaleDateString("zh-TW",{month:"numeric",day:"numeric"}),"mute"),del);p.append(im,c);return p}))},()=>msg("動態讀取失敗。"))}else msg("登入後才能存美食紀錄。")}
+col.onSnapshot(q=>{$("feed").replaceChildren(...[...q.docs].sort((a,b)=>b.data().t-a.data().t).map(x=>{const d=x.data(),p=el("div",null,"post"),im=el("img"),c=el("div"),del=el("button","刪除","mute"),n=Math.min(5,Math.max(0,d.stars|0));if(String(d.src).startsWith("data:image/"))im.src=d.src;im.alt=d.text||"美食照片";del.onclick=()=>{if(del.textContent==="刪除"){del.textContent="確定刪除";return}col.doc(x.id).delete().catch(()=>msg("刪除失敗"))};c.append(el("div","★".repeat(n)+"☆".repeat(5-n),"gold"),el("div",d.text||""),el("div",new Date(d.t).toLocaleDateString("zh-TW",{month:"numeric",day:"numeric"}),"mute"),del);p.append(im,c);return p}))},()=>msg("動態讀取失敗。"))}}
 if(db){$("where").textContent="只有你看得到自己的帳，換手機登入同一帳號也在。";
 db.collection(base+"/lists/spends").onSnapshot(q=>{spends=q.docs.map(x=>({id:x.id,...x.data()}));$("add").disabled=false;draw()},fail);
 db.doc(base+"/checks").onSnapshot(s=>{ticks=s.exists?{...s.data()}:{};paint()},fail)}
